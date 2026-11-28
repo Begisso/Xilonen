@@ -1,0 +1,14 @@
+# build output (rebuild with build.ps1)
+build/
+dist/
+
+# distributable archive (made separately, not versioned)
+*.zip
+
+# local settings / data / logs written next to the exe
+*.ini
+*.log
+Playlists/
+tools/*/
+cache/
+sections.tsv

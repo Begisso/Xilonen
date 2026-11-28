@@ -1,0 +1,32 @@
+# History
+
+## 1.1 · 2026-11-28
+
+- **Downloads.** Online tracks have a ↓ button on their row in playlists and search results; the context menu also offers *Download with video* and *Cancel*.
+  - Two downloads run at a time, with progress shown on the row.
+  - yt-dlp fetches service links (M4A, with tags and cover when ffmpeg is present); direct streams download over HTTP.
+  - A finished file replaces the link in every playlist, and its saved sections move along. The link is kept in the new **Origin** column (also in the Excel export) and can be opened from the menu.
+  - The folder defaults to `Music\Xilonen` and is set in *Menu › Online*.
+- **Higher-quality video.** Frames decode at the size they are shown, so full screen is sharp, using Lanczos scaling at the video's own frame rate (up to 60; ffprobe reads it for local files).
+  - Stretching between resizes is smooth.
+  - Online video defaults to 1080p, with options up to 4K.
+- **Video control bar.** It has play/pause, a progress bar with the A-B flags and section ticks, and the time.
+  - Click the time to copy it, or to copy a link that opens at this moment.
+  - A **go to** field takes `1:23`, `83`, `1:02:03`, `+10` or `-30`; **Ctrl+G** opens it.
+  - In full screen the bar floats over the picture and hides itself.
+- **More search results.** The default is 50 per search (25–200 in the menu), a *More results* button loads up to 300, and Audius now returns the requested amount.
+  - *All online* searches YouTube, YouTube Music, Audius and the Internet Archive, without duplicates.
+- **SoundCloud and Bandcamp removed from search.** Their links still play when pasted.
+
+## 1.0 · 2026-11-28
+
+First release.
+
+- **Engine.** A single portable exe on the in-box .NET Framework 4.8. Media Foundation decodes most formats in-process, with ffmpeg as a fallback. Playback is gapless WASAPI on an MMCSS thread.
+- **Aurelia EQ, integrated.** The 20-band parametric EQ with Mid/Side, limiter and analyzer. Presets are shared with Aurelia.ini and imported on first start.
+- **Search.** Everything over its IPC, with a library-folder fallback. Online search covers YouTube, YouTube Music, Audius, Internet Archive, Niconico and Bilibili, and any yt-dlp link or direct stream can be pasted.
+- **Playlists.** Mixed local and online tabs with drag & drop and a filter. They save to and import from Excel (.xlsx, any sheet with a link/path column) and M3U.
+- **A-B repeat.** Sample-accurate, with draggable flags, 50 ms nudges, and named sections that follow a track everywhere.
+- **AIMP-style window modes.** Compact and mini player (snaps to edges, auto-hides at the top edge); minimize to taskbar, tray or mini; tray icon, taskbar thumbnail buttons and global media keys.
+- **Embedded video.** The picture is synced to the audio, with full screen.
+- **Logo.** The 4-colour cat logo (ink, amber, cream, coral) with a transparent background, made by `tools/LogoTool.cs`.
