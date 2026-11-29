@@ -45,6 +45,7 @@ namespace Xilonen
             Run("xlsx", TestXlsx);
             Run("xpl/m3u", TestXplM3u);
             Run("quote", TestQuote);
+            Run("paths & download args", TestPaths);
             Run("ogg tags", TestOgg);
             Run("everything ipc parse", TestEverything);
             Run("dsp", TestDsp);
@@ -187,6 +188,43 @@ namespace Xilonen
             bool ok = got.Count == args.Length;
             for (int i = 0; ok && i < args.Length; i++) ok = got[i] == args[i];
             Check(ok, "command-line quoting round trip", cmd);
+        }
+
+        // ---------------------------------------------------------------- "Illegal characters in path" can't happen
+
+        static void TestPaths()
+        {
+            Check(Fs.Ext(@"C:\a\b|c.mp3") == ".mp3" && Fs.Stem("x/y\"z<1>.flac") == "y\"z<1>" && Fs.Name(@"a\b|c") == "b|c" &&
+                  Fs.Ext("noext") == "" && Fs.Ext(@"C:\dir.v1\file") == "" && Fs.Ext(null) == "" && Fs.Stem(".hidden") == ".hidden", "path helpers (|, \", <, >)");
+
+            var t = Track.FromPath(@"C:\Music\Doom(2016)-Chain gun|remix <live>.mp3");
+            Check(t.DisplayTitle == "Doom(2016)-Chain gun|remix <live>" && !t.IsVideo, "track with characters Windows APIs reject", t.DisplayTitle);
+            Tags.Read(t); // must not throw (runs on the tag thread)
+            Check(t.MetaLoaded, "tags on an impossible path don't throw");
+
+            // an Excel row whose path contains such characters still imports
+            string x = Path.Combine(dir, "weird.xlsx");
+            var sh = new Xlsx.Sheet { Name = "W" };
+            sh.Rows.Add(new object[] { "Title", "Location" });
+            sh.Rows.Add(new object[] { "Odd", @"C:\Music\a|b"".mp3" });
+            sh.Rows.Add(new object[] { "Fine", "https://www.youtube.com/watch?v=abcdefghijk" });
+            Xlsx.Write(x, new[] { sh });
+            var lists = PlaylistIO.LoadXlsx(x, new SectionStore(Path.Combine(dir, "s3.tsv")));
+            Check(lists.Count == 1 && lists[0].Items.Count == 2, "import keeps rows with odd characters", lists.Count > 0 ? lists[0].Items.Count + " rows" : "none");
+
+            // the yt-dlp command line: its template contains '|' and must reach yt-dlp untouched
+            string folder = @"C:\Users\Some One\Music\Xilonen ✓";
+            string url = "https://www.youtube.com/watch?v=abcdefghijk";
+            var a = Downloads.YtDlpArgs(folder, url, false, true, 1080, false);
+            int o = a.IndexOf("-o");
+            string tpl = o >= 0 && o + 1 < a.Count ? a[o + 1] : "";
+            Check(tpl == folder + @"\%(artist,creator,uploader,channel|Unknown)s - %(track,title)s [%(id)s].%(ext)s" && a[a.Count - 1] == url &&
+                  a.Contains("--embed-thumbnail"), "download template (nice name)", tpl);
+            var b = Downloads.YtDlpArgs(folder + "\\", url, true, true, 720, true);
+            o = b.IndexOf("-o");
+            Check(b[o + 1] == folder + @"\%(id)s.%(ext)s" && !b.Contains("--embed-thumbnail") && b.Contains("--merge-output-format"), "download template (plain retry)", b[o + 1]);
+            string cmd = Proc.Join(a);
+            Check(cmd.Contains("|Unknown"), "template survives quoting");
         }
 
         // ---------------------------------------------------------------- ogg / opus tags

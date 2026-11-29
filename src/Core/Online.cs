@@ -251,7 +251,7 @@ namespace Xilonen
                     t.Title = Uri.UnescapeDataString(seg[1]).Replace('-', ' ');
                 }
                 else if (seg.Length >= 1 && seg[seg.Length - 1].Length > 0)
-                    t.Title = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(seg[seg.Length - 1]));
+                    t.Title = Uri.UnescapeDataString(Fs.Stem(seg[seg.Length - 1]));
                 else t.Title = u.Host;
             }
             catch { t.Title = t.Location; }
@@ -355,7 +355,7 @@ namespace Xilonen
                 {
                     Location = "https://archive.org/download/" + Uri.EscapeDataString(id) + "/" + string.Join("/", segs),
                     Source = SourceKind.Archive,
-                    Title = Json.S(x, "title") ?? Path.GetFileNameWithoutExtension(name),
+                    Title = Json.S(x, "title") ?? Fs.Stem(name),
                     Artist = Json.S(x, "creator") ?? Json.S(x, "artist") ?? creator,
                     Album = Json.S(x, "album") ?? album,
                     Thumb = "https://archive.org/services/img/" + id,
@@ -450,7 +450,7 @@ namespace Xilonen
             return list;
         }
 
-        static string SafeExt(string url) { try { return Path.GetExtension(new Uri(url).AbsolutePath); } catch { return ""; } }
+        static string SafeExt(string url) { try { return Fs.Ext(new Uri(url).AbsolutePath); } catch { return Fs.Ext(url); } }
 
         // ---------------------------------------------------------------- resolve (stream URLs at play time)
 

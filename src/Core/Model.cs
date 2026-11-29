@@ -77,7 +77,7 @@ namespace Xilonen
             get
             {
                 if (!string.IsNullOrEmpty(Title)) return Title;
-                if (IsLocal) return Path.GetFileNameWithoutExtension(Location);
+                if (IsLocal) return Fs.Stem(Location);
                 return Location;
             }
         }
@@ -99,7 +99,7 @@ namespace Xilonen
         public static Track FromPath(string path)
         {
             var t = new Track { Location = path, Source = SourceKind.Local };
-            t.IsVideo = Media.IsVideoExt(Path.GetExtension(path));
+            t.IsVideo = Media.IsVideoExt(Fs.Ext(path));
             return t;
         }
 
@@ -123,6 +123,39 @@ namespace Xilonen
         public double TotalDuration
         {
             get { double s = 0; foreach (var t in Items) s += t.Duration; return s; }
+        }
+    }
+
+    /// Path helpers that never throw. .NET Framework's Path.* reject '|', '"', '<', '>' and control characters
+    /// ("Illegal characters in path"), but names from the web, yt-dlp templates and imported sheets can contain them.
+    static class Fs
+    {
+        public static string Name(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return "";
+            int i = Math.Max(p.LastIndexOf('\\'), p.LastIndexOf('/'));
+            return i >= 0 ? p.Substring(i + 1) : p;
+        }
+
+        public static string Ext(string p)
+        {
+            string n = Name(p);
+            int d = n.LastIndexOf('.');
+            return d >= 0 && d < n.Length - 1 ? n.Substring(d) : "";
+        }
+
+        public static string Stem(string p)
+        {
+            string n = Name(p);
+            int d = n.LastIndexOf('.');
+            return d > 0 ? n.Substring(0, d) : n;
+        }
+
+        /// "C:\...", "C:/...", "\\server\..." or "\..." (Path.IsPathRooted throws on the same characters).
+        public static bool IsRooted(string p)
+        {
+            if (string.IsNullOrEmpty(p)) return false;
+            return p[0] == '\\' || p[0] == '/' || (p.Length >= 2 && p[1] == ':' && char.IsLetter(p[0]));
         }
     }
 
@@ -202,7 +235,7 @@ namespace Xilonen
             try
             {
                 string path = new Uri(url.Trim()).AbsolutePath;
-                string ext = Path.GetExtension(path);
+                string ext = Fs.Ext(path);
                 return Media.IsMediaExt(ext) || string.Equals(ext, ".m3u8", StringComparison.OrdinalIgnoreCase) || string.Equals(ext, ".pls", StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }

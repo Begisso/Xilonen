@@ -126,7 +126,7 @@ namespace Xilonen
                         if (string.IsNullOrEmpty(x.Origin)) x.Origin = old;
                         x.Location = path;
                         x.Source = SourceKind.Local;
-                        x.IsVideo = Media.IsVideoExt(Path.GetExtension(path));
+                        x.IsVideo = Media.IsVideoExt(Fs.Ext(path));
                         x.Error = null;
                         x.MetaLoaded = false;
                         pl.Dirty = true;
@@ -140,7 +140,7 @@ namespace Xilonen
             var secs = player.Sections.Get(old);
             if (secs != null) player.Sections.Merge(path, secs);
             foreach (var pl in player.Library.Lists) player.Meta.Enqueue(pl.Items);
-            Notice?.Invoke("Downloaded: " + Path.GetFileName(path), false);
+            Notice?.Invoke("Downloaded: " + Fs.Name(path), false);
         }
 
         // ---------------------------------------------------------------- worker
@@ -164,11 +164,11 @@ namespace Xilonen
         string RunHttp(Track t, CancellationToken ct)
         {
             string ext = "";
-            try { ext = Path.GetExtension(new Uri(t.Location).AbsolutePath); } catch { }
+            try { ext = Fs.Ext(new Uri(t.Location).AbsolutePath); } catch { ext = Fs.Ext(t.Location); }
             if (!Media.IsMediaExt(ext)) ext = ".mp3";
             string name = SafeName((string.IsNullOrEmpty(t.Artist) ? "" : t.Artist + " - ") + t.DisplayTitle) + ext;
             string path = Path.Combine(Folder, name);
-            for (int i = 2; File.Exists(path); i++) path = Path.Combine(Folder, Path.GetFileNameWithoutExtension(name) + " (" + i + ")" + ext);
+            for (int i = 2; File.Exists(path); i++) path = Path.Combine(Folder, Fs.Stem(name) + " (" + i + ")" + ext);
             string tmp = path + ".part";
             try
             {
@@ -179,32 +179,51 @@ namespace Xilonen
             return path;
         }
 
-        string RunYtDlp(Track t, bool video, CancellationToken ct)
+        /// The yt-dlp command line. The output template is yt-dlp syntax, not a Windows path yet: it contains '|' and
+        /// other characters .NET's Path APIs reject ("Illegal characters in path"), so it is joined as plain text.
+        /// plain = fallback attempt: an id-only file name and no tag/cover embedding.
+        internal static List<string> YtDlpArgs(string folder, string url, bool video, bool ff, int maxH, bool plain)
         {
-            bool ff = player.Tools.HasFfmpeg;
-            int h = player.Cfg.VideoMaxHeight;
             string fmt = video
-                ? (ff ? "bv*[height<=?" + h + "][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=?" + h + "]+ba/b[height<=?" + h + "]/b" : "b[ext=mp4]/b")
+                ? (ff ? "bv*[height<=?" + maxH + "][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=?" + maxH + "]+ba/b[height<=?" + maxH + "]/b" : "b[ext=mp4]/b")
                 : (ff ? "ba[ext=m4a]/ba/b" : "ba[ext=m4a]/ba[ext=mp3]/b[ext=mp4]/ba/b");
+            string name = plain ? "%(id)s.%(ext)s" : "%(artist,creator,uploader,channel|Unknown)s - %(track,title)s [%(id)s].%(ext)s";
             var a = Online.YtArgs();
             a.AddRange(new[] {
-                "--no-playlist", "--newline", "--progress", "--windows-filenames", "--no-mtime",
+                "--no-playlist", "--newline", "--progress", "--windows-filenames", "--no-mtime", "--trim-filenames", "160",
                 "--progress-template", "download:XPROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
+                "--print", "video:XID %(id)s",
                 "--print", "after_move:XFILE %(filepath)s",
                 "-f", fmt,
-                "-o", Path.Combine(Folder, "%(artist,creator,uploader,channel|Unknown)s - %(track,title)s [%(id)s].%(ext)s")
+                "-o", folder.TrimEnd('\\', '/') + "\\" + name
             });
-            if (ff)
-            {
-                a.Add("--embed-metadata");
-                a.Add("--embed-thumbnail");
-                if (video) { a.Add("--merge-output-format"); a.Add("mp4"); }
-            }
-            a.Add(t.Origin.Length > 0 && Sources.IsUrl(t.Origin) && !Sources.IsUrl(t.Location) ? t.Origin : t.Location);
+            if (ff && !plain) { a.Add("--embed-metadata"); a.Add("--embed-thumbnail"); }
+            if (ff && video) { a.Add("--merge-output-format"); a.Add("mp4"); }
+            a.Add(url);
+            return a;
+        }
 
-            string file = null;
+        /// Tries the nice file name with tags and cover first; if anything about that fails (odd characters, long names,
+        /// a post-processing hiccup) it quietly retries once with a plain id-named file.
+        string RunYtDlp(Track t, bool video, CancellationToken ct)
+        {
+            string url = Sources.IsUrl(t.Location) ? t.Location : t.Origin;
+            try { return YtDlpOnce(t, url, video, false, ct); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                t.DlProgress = 0;
+                return YtDlpOnce(t, url, video, true, ct);
+            }
+        }
+
+        string YtDlpOnce(Track t, string url, bool video, bool plain, CancellationToken ct)
+        {
+            var a = YtDlpArgs(Folder, url, video, player.Tools.HasFfmpeg, player.Cfg.VideoMaxHeight, plain);
+            string file = null, id = null;
             var err = new StringBuilder();
             var psi = Proc.Info(player.Tools.YtDlp, a);
+            int exit;
             using (var p = new Process { StartInfo = psi })
             {
                 DataReceivedEventHandler onLine = (s, e) =>
@@ -223,6 +242,8 @@ namespace Xilonen
                     }
                     i = line.IndexOf("XFILE ", StringComparison.Ordinal);
                     if (i >= 0) { file = line.Substring(i + 6).Trim(); return; }
+                    i = line.IndexOf("XID ", StringComparison.Ordinal);
+                    if (i >= 0) { id = line.Substring(i + 4).Trim(); return; }
                     lock (err) err.AppendLine(line);
                 };
                 p.OutputDataReceived += onLine;
@@ -237,15 +258,36 @@ namespace Xilonen
                     if (!p.WaitForExit(60 * 60 * 1000)) { try { p.Kill(); } catch { } throw new TimeoutException("Download timed out"); }
                     p.WaitForExit();
                 }
-                ct.ThrowIfCancellationRequested();
-                if (p.ExitCode != 0 || file == null || !File.Exists(file))
-                {
-                    string msg;
-                    lock (err) msg = Online.ExtractError(err.ToString());
-                    throw new IOException(msg.Length > 0 ? msg : "yt-dlp exit " + p.ExitCode);
-                }
+                exit = p.ExitCode;
             }
-            return file;
+            ct.ThrowIfCancellationRequested();
+            // a finished file counts even if yt-dlp complained afterwards (e.g. while embedding the cover)
+            if (file == null || !SafeExists(file)) file = FindById(id);
+            if (file != null && SafeExists(file)) return file;
+            string msg;
+            lock (err) msg = Online.ExtractError(err.ToString());
+            throw new IOException(msg.Length > 0 ? msg : "yt-dlp exit " + exit);
+        }
+
+        static bool SafeExists(string path) { try { return File.Exists(path); } catch { return false; } }
+
+        /// The newest complete media file in the download folder whose name carries the video id.
+        string FindById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            try
+            {
+                FileInfo best = null;
+                foreach (var fi in new DirectoryInfo(Folder).EnumerateFiles())
+                {
+                    string n = fi.Name;
+                    if (!(n.Contains("[" + id + "]") || n.StartsWith(id + ".", StringComparison.Ordinal))) continue;
+                    if (!Media.IsMediaExt(Fs.Ext(n))) continue; // skips .part / .ytdl / .temp / thumbnails
+                    if (best == null || fi.LastWriteTimeUtc > best.LastWriteTimeUtc) best = fi;
+                }
+                return best != null ? best.FullName : null;
+            }
+            catch { return null; }
         }
     }
 }

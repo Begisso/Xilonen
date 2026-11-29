@@ -45,6 +45,8 @@ Keep further edits there small and commented.
 - **Video** is slaved to the audio clock (`Engine.PositionFor(token)`). A big clock jump (A-B loop, seek) restarts ffmpeg. The decode size equals the surface size, and the full-screen bar overlays the picture so the surface doesn't resize.
 - **WinForms:** `Control.Visible` reads false until the form is shown, so don't infer state from it during `Start()` (re-activate things in `OnShown`). Private members named `Visible` hide `Control.Visible`; the list controls use `VisibleRows`.
 - **XmlReader:** `ReadElementContentAsString()` already advances past the end tag. Loops must not call `Read()` again after it, or `</si>`/`</c>` get skipped. See `Xlsx.ReadShared`/`ReadSheet`.
+- **Never pass yt-dlp templates, URLs, or names from the web or imported sheets through `System.IO.Path`** (`Combine`, `GetExtension`, `GetFileName*`, `IsPathRooted`, ...). On .NET Framework these throw "Illegal characters in path" on `| " < >`. That is how `Path.Combine(folder, "%(…|Unknown)s…")` broke every yt-dlp download. Use `Fs.Name/Ext/Stem/IsRooted` and plain string joins; `SelfTest.TestPaths` guards this.
+- **Downloads must not fail for cosmetic reasons.** The nice file name with tags and cover is tried first, then a plain `%(id)s.%(ext)s` retry without embedding. A file that exists counts as success even if yt-dlp's post-processing complained (it is found via the printed `XFILE`, or by id).
 - **Child processes** (yt-dlp, ffmpeg, ffprobe) go through `Proc.Info` (UTF-8, quoting, PATH with tools) and `ChildProcesses.Adopt` (kill-on-close job).
 - **Source text:** keep icon glyphs as `\uE7xx` escapes. Tools that write files may turn `\u` escapes into raw private-use characters; re-escape them (PUA and control chars) before committing.
 
@@ -74,3 +76,6 @@ The repo is the user's (github.com/Begisso/Xilonen; commit as `Begisso <56500027
   - Video control bar with a go-to timestamp field, copy time / timestamped link, and Ctrl+G.
   - More results: 50 by default, a "More results" button, and a deduped "All online".
   - SoundCloud and Bandcamp search removed.
+- **2026-11-29 · 1.1.1**: the user reported "Download failed: Путь содержит недопустимые знаки" (Illegal characters in path).
+  - Cause: `Path.Combine` on the yt-dlp `-o` template, which contains `|`.
+  - Fixed, plus never-throwing `Fs` helpers wherever external names flow (tags thread, imports, archive names) and the self-healing download retry. Self-test is now 53 checks.

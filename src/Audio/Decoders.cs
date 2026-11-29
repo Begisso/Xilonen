@@ -31,7 +31,7 @@ namespace Xilonen
         {
             string ffmpeg = Tools.Current?.Ffmpeg;
             string ext = "";
-            try { ext = isUrl ? Path.GetExtension(new Uri(location).AbsolutePath) : Path.GetExtension(location); } catch { }
+            try { ext = isUrl ? Fs.Ext(new Uri(location).AbsolutePath) : Fs.Ext(location); } catch { }
             bool hls = ext.Equals(".m3u8", StringComparison.OrdinalIgnoreCase) || location.IndexOf(".m3u8", StringComparison.OrdinalIgnoreCase) >= 0 || location.Contains("/manifest/hls");
 
             // URLs: ffmpeg handles every container/protocol (HLS, DASH, Opus/WebM, reconnects); MF is the fallback.

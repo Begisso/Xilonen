@@ -58,7 +58,7 @@ namespace Xilonen
         {
             t.MetaLoaded = true;
             if (!t.IsLocal) return;
-            string ext = Path.GetExtension(t.Location).ToLowerInvariant();
+            string ext = Fs.Ext(t.Location).ToLowerInvariant(); // never throws (this runs on the background tag thread)
             try
             {
                 if (ext == ".ogg" || ext == ".opus" || ext == ".oga" || ext == ".spx") { ReadOgg(t); return; }

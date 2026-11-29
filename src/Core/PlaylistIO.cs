@@ -153,7 +153,7 @@ namespace Xilonen
             return Media.IsMediaExt(SafeExt(s));
         }
 
-        static string SafeExt(string s) { try { return Path.GetExtension(s); } catch { return ""; } }
+        static string SafeExt(string s) { return Fs.Ext(s); }
 
         static Playlist FromGrid(string name, List<string[]> rows, string baseDir, SectionStore sections)
         {
@@ -194,9 +194,9 @@ namespace Xilonen
                 var row = rows[r];
                 string loc = Cell(row, cLoc).Trim();
                 if (!LooksLikeLocation(loc)) continue;
-                if (!Sources.IsUrl(loc) && !Path.IsPathRooted(loc))
+                if (!Sources.IsUrl(loc) && !Fs.IsRooted(loc))
                 {
-                    try { loc = Path.GetFullPath(Path.Combine(baseDir, loc)); } catch { continue; }
+                    try { loc = Path.GetFullPath(Path.Combine(baseDir, loc)); } catch { loc = baseDir.TrimEnd('\\') + "\\" + loc; } // keep the row even with odd characters
                 }
                 var t = Sources.IsUrl(loc) ? Track.FromUrl(loc) : Track.FromPath(loc);
                 t.Title = Cell(row, cTitle).Trim();
@@ -281,7 +281,7 @@ namespace Xilonen
                 if (Sources.IsUrl(loc)) t = Track.FromUrl(loc);
                 else
                 {
-                    if (!Path.IsPathRooted(loc)) { try { loc = Path.GetFullPath(Path.Combine(dir, loc)); } catch { continue; } }
+                    if (!Fs.IsRooted(loc)) { try { loc = Path.GetFullPath(Path.Combine(dir, loc)); } catch { loc = dir.TrimEnd('\\') + "\\" + loc; } }
                     t = Track.FromPath(loc);
                 }
                 if (!string.IsNullOrEmpty(pendingTitle))

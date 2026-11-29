@@ -1,5 +1,11 @@
 # History
 
+## 1.1.1 · 2026-11-29
+
+- **Downloads no longer fail with "Illegal characters in path".** The yt-dlp file-name template was run through a Windows path API that rejects the `|` in it, so every service download failed before it started. Names from the web and from imported sheets are now handled without those APIs everywhere (downloads, tag reading, Excel/M3U import, Internet Archive albums).
+- **Downloads recover on their own.** If the decorated file name or embedding tags and cover fails, the download quietly retries with a plain file name. A file that arrived counts as done even if a finishing step complained.
+- Excel/M3U rows whose paths contain unusual characters are kept instead of dropped.
+
 ## 1.1 · 2026-11-28
 
 - **Downloads.** Online tracks have a ↓ button on their row in playlists and search results; the context menu also offers *Download with video* and *Cancel*.
