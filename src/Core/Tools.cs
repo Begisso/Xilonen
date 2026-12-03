@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -276,18 +277,22 @@ namespace Xilonen
     }
 
     /// Locates (and on request installs) the external helpers: yt-dlp for online sources,
-    /// ffmpeg for formats Media Foundation can't decode + video, Deno for yt-dlp's YouTube JS challenges.
+    /// ffmpeg for formats Media Foundation can't decode + video, Deno for yt-dlp's YouTube JS challenges,
+    /// and a portable Everything (voidtools) for drive search when no installed Everything is found.
     sealed class Tools
     {
         public static Tools Current;
 
         public readonly string Dir;
-        public string YtDlp, Ffmpeg, Deno;
+        public string YtDlp, Ffmpeg, Deno, Everything;
         public string SearchPathPrefix = "";
 
         public const string YtDlpUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip";
         public const string FfmpegUrl = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip";
         public const string DenoUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
+        // voidtools has no "latest" link: the newest portable zip is read from the downloads page, else this known build is used.
+        public const string EverythingPage = "https://www.voidtools.com/downloads/";
+        public const string EverythingFallbackUrl = "https://www.voidtools.com/Everything-1.4.1.1032.x64.zip";
 
         public event Action Changed;
 
@@ -301,6 +306,7 @@ namespace Xilonen
             YtDlp = FirstExisting(Path.Combine(Dir, "yt-dlp", "yt-dlp.exe"), Path.Combine(Dir, "yt-dlp.exe")) ?? OnPath("yt-dlp.exe");
             Ffmpeg = FirstExisting(Path.Combine(Dir, "ffmpeg", "ffmpeg.exe"), Path.Combine(Dir, "ffmpeg.exe")) ?? OnPath("ffmpeg.exe");
             Deno = FirstExisting(Path.Combine(Dir, "deno", "deno.exe"), Path.Combine(Dir, "deno.exe")) ?? OnPath("deno.exe");
+            Everything = EverythingClient.FindInstall(); // an installed Everything first, then the portable one in tools\everything
             var dirs = new List<string>();
             if (Ffmpeg != null) dirs.Add(Path.GetDirectoryName(Ffmpeg));
             if (Deno != null && !dirs.Contains(Path.GetDirectoryName(Deno))) dirs.Add(Path.GetDirectoryName(Deno));
@@ -329,7 +335,19 @@ namespace Xilonen
             return null;
         }
 
-        public enum Kind { YtDlp, Ffmpeg, Deno }
+        public enum Kind { YtDlp, Ffmpeg, Deno, Everything }
+        public static readonly Kind[] All = { Kind.YtDlp, Kind.Ffmpeg, Kind.Deno, Kind.Everything };
+
+        public static string Name(Kind k)
+        {
+            switch (k)
+            {
+                case Kind.YtDlp: return "yt-dlp";
+                case Kind.Ffmpeg: return "ffmpeg";
+                case Kind.Deno: return "Deno";
+                default: return "Everything";
+            }
+        }
 
         public static string Describe(Kind k)
         {
@@ -337,65 +355,181 @@ namespace Xilonen
             {
                 case Kind.YtDlp: return "yt-dlp (online search & streaming, ~24 MB)";
                 case Kind.Ffmpeg: return "ffmpeg (Opus/Ogg/APE/... decoding and video, ~90 MB)";
-                default: return "Deno (lets yt-dlp solve YouTube's JavaScript checks, ~43 MB)";
+                case Kind.Deno: return "Deno (lets yt-dlp solve YouTube's JavaScript checks, ~43 MB)";
+                default: return "Everything (instant search of all your drives, ~2 MB)";
             }
+        }
+
+        public static string Source(Kind k) { return k == Kind.Everything ? "voidtools.com" : "GitHub"; }
+
+        /// "yt-dlp, ffmpeg and Deno"
+        public static string Names(IList<Kind> kinds)
+        {
+            var n = new List<string>();
+            foreach (var k in kinds) n.Add(Name(k));
+            return n.Count <= 1 ? string.Join("", n) : string.Join(", ", n.GetRange(0, n.Count - 1)) + " and " + n[n.Count - 1];
+        }
+
+        public string PathOf(Kind k)
+        {
+            switch (k)
+            {
+                case Kind.YtDlp: return YtDlp;
+                case Kind.Ffmpeg: return Ffmpeg;
+                case Kind.Deno: return Deno;
+                default: return Everything;
+            }
+        }
+
+        /// True when the copy in use lives in the tools folder, i.e. Xilonen installed it and may replace it.
+        public bool IsOwn(Kind k)
+        {
+            string p = PathOf(k);
+            return p != null && p.StartsWith(Path.GetFullPath(Dir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// An installed Everything (setup.exe/msi, usually with its service) is the user's: Xilonen only uses it.
+        public bool CanInstall(Kind k) { return k != Kind.Everything || Everything == null || IsOwn(k); }
+
+        /// What "all tools" fetches: every missing tool, or, when none is missing, updates of the copies in the tools folder.
+        public List<Kind> AllToInstall(out bool update)
+        {
+            var missing = new List<Kind>();
+            foreach (var k in All) if (PathOf(k) == null) missing.Add(k);
+            update = missing.Count == 0;
+            if (!update) return missing;
+            var own = new List<Kind>();
+            foreach (var k in All) if (IsOwn(k)) own.Add(k);
+            return own;
+        }
+
+        /// The newest stable portable x64 zip linked from voidtools' downloads page
+        /// (not the Lite, language-specific, installer or alpha builds), or null.
+        public static string ParseEverythingZip(string html)
+        {
+            Version best = null;
+            string file = null;
+            foreach (Match m in Regex.Matches(html ?? "", @"Everything-(\d+\.\d+\.\d+\.\d+)\.x64\.zip"))
+            {
+                Version v;
+                if (Version.TryParse(m.Groups[1].Value, out v) && (best == null || v > best)) { best = v; file = m.Value; }
+            }
+            return file == null ? null : "https://www.voidtools.com/" + file;
+        }
+
+        static string EverythingUrl(CancellationToken ct)
+        {
+            try { return ParseEverythingZip(Net.GetString(EverythingPage, ct)) ?? EverythingFallbackUrl; }
+            catch (OperationCanceledException) { throw; }
+            catch { return EverythingFallbackUrl; }
         }
 
         /// Downloads and unpacks one tool into the tools folder. progress(text, fraction 0..1).
         public Task Install(Kind kind, Action<string, double> progress, CancellationToken ct)
         {
+            return Task.Run(() => InstallNow(kind, progress, ct), ct);
+        }
+
+        /// Installs the tools one after another; progress gets the overall fraction.
+        /// The result maps each tool that failed to the reason (empty = all ready).
+        public Task<Dictionary<Kind, string>> InstallMany(IList<Kind> kinds, Action<string, double> progress, CancellationToken ct)
+        {
             return Task.Run(() =>
             {
-                Directory.CreateDirectory(Dir);
-                string url = kind == Kind.YtDlp ? YtDlpUrl : kind == Kind.Ffmpeg ? FfmpegUrl : DenoUrl;
-                string name = kind == Kind.YtDlp ? "yt-dlp" : kind == Kind.Ffmpeg ? "ffmpeg" : "deno";
-                string zipPath = Path.Combine(Dir, name + ".download.zip");
-                try
+                var failed = new Dictionary<Kind, string>();
+                for (int i = 0; i < kinds.Count; i++)
                 {
-                    Net.Download(url, zipPath, (done, total) =>
-                        progress?.Invoke("Downloading " + name + "  " + Fmt.Size(done) + (total > 0 ? " / " + Fmt.Size(total) : ""), total > 0 ? done / (double)total : 0), ct);
-                    progress?.Invoke("Unpacking " + name + "...", 1);
-                    string target = Path.Combine(Dir, name);
-                    string staging = target + ".new";
-                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                    Directory.CreateDirectory(staging);
-                    using (var zip = ZipFile.OpenRead(zipPath))
+                    int at = i;
+                    string step = kinds.Count > 1 ? "(" + (i + 1) + "/" + kinds.Count + ")  " : "";
+                    try { InstallNow(kinds[i], (text, frac) => progress?.Invoke(step + text, (at + frac) / kinds.Count), ct); }
+                    catch (Exception ex)
                     {
-                        foreach (var e in zip.Entries)
-                        {
-                            if (e.FullName.EndsWith("/")) continue;
-                            string rel;
-                            if (kind == Kind.Ffmpeg)
-                            {
-                                int bin = e.FullName.IndexOf("/bin/", StringComparison.OrdinalIgnoreCase);
-                                if (bin < 0) continue;
-                                rel = e.FullName.Substring(bin + 5);
-                                if (rel.Contains("/") || rel.Equals("ffplay.exe", StringComparison.OrdinalIgnoreCase)) continue;
-                            }
-                            else rel = e.FullName;
-                            string dest = Path.GetFullPath(Path.Combine(staging, rel.Replace('/', '\\')));
-                            if (!dest.StartsWith(Path.GetFullPath(staging) + "\\", StringComparison.OrdinalIgnoreCase)) continue; // zip-slip guard
-                            Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                            e.ExtractToFile(dest, true);
-                        }
+                        if (ct.IsCancellationRequested) throw;
+                        failed[kinds[i]] = Online.Short(ex);
                     }
-                    string exeName = name + ".exe";
-                    if (!File.Exists(Path.Combine(staging, exeName))) throw new InvalidDataException(exeName + " not found in the download");
-                    if (Directory.Exists(target))
-                    {
-                        string old = target + ".old";
-                        if (Directory.Exists(old)) Directory.Delete(old, true);
-                        Directory.Move(target, old);
-                        try { Directory.Delete(old, true); } catch { }
-                    }
-                    Directory.Move(staging, target);
                 }
-                finally
-                {
-                    try { File.Delete(zipPath); } catch { }
-                }
-                Refresh();
+                return failed;
             }, ct);
+        }
+
+        void InstallNow(Kind kind, Action<string, double> progress, CancellationToken ct)
+        {
+            Directory.CreateDirectory(Dir);
+            string name = Name(kind);
+            string folder = kind == Kind.Everything ? "everything" : kind == Kind.Deno ? "deno" : name;
+            string exeName = kind == Kind.Everything ? "Everything.exe" : folder + ".exe";
+            string url;
+            if (kind == Kind.Everything) { progress?.Invoke("Looking up the latest Everything...", 0); url = EverythingUrl(ct); }
+            else url = kind == Kind.YtDlp ? YtDlpUrl : kind == Kind.Ffmpeg ? FfmpegUrl : DenoUrl;
+            string zipPath = Path.Combine(Dir, folder + ".download.zip");
+            try
+            {
+                Net.Download(url, zipPath, (done, total) =>
+                    progress?.Invoke("Downloading " + name + "  " + Fmt.Size(done) + (total > 0 ? " / " + Fmt.Size(total) : ""), total > 0 ? done / (double)total : 0), ct);
+                progress?.Invoke("Unpacking " + name + "...", 1);
+                string target = Path.Combine(Dir, folder);
+                string staging = target + ".new";
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                Directory.CreateDirectory(staging);
+                using (var zip = ZipFile.OpenRead(zipPath))
+                {
+                    foreach (var e in zip.Entries)
+                    {
+                        if (e.FullName.EndsWith("/")) continue;
+                        string rel;
+                        if (kind == Kind.Ffmpeg)
+                        {
+                            int bin = e.FullName.IndexOf("/bin/", StringComparison.OrdinalIgnoreCase);
+                            if (bin < 0) continue;
+                            rel = e.FullName.Substring(bin + 5);
+                            if (rel.Contains("/") || rel.Equals("ffplay.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                        }
+                        else rel = e.FullName;
+                        string dest = Path.GetFullPath(Path.Combine(staging, rel.Replace('/', '\\')));
+                        if (!dest.StartsWith(Path.GetFullPath(staging) + "\\", StringComparison.OrdinalIgnoreCase)) continue; // zip-slip guard
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        e.ExtractToFile(dest, true);
+                    }
+                }
+                if (!File.Exists(Path.Combine(staging, exeName))) throw new InvalidDataException(exeName + " not found in the download");
+                if (kind == Kind.Everything && Directory.Exists(target))
+                {
+                    StopEverythingIn(target);
+                    // keep its settings and index across updates
+                    foreach (var keep in new[] { "Everything.ini", "Everything.db" })
+                        try { if (File.Exists(Path.Combine(target, keep))) File.Copy(Path.Combine(target, keep), Path.Combine(staging, keep), true); } catch { }
+                }
+                if (Directory.Exists(target))
+                {
+                    string old = target + ".old";
+                    if (Directory.Exists(old)) Directory.Delete(old, true);
+                    try { Directory.Move(target, old); }
+                    catch (IOException) when (kind == Kind.Everything) { throw new IOException("Everything in the tools folder is still running - exit it from its tray icon and try again"); }
+                    try { Directory.Delete(old, true); } catch { }
+                }
+                Directory.Move(staging, target);
+            }
+            finally
+            {
+                try { File.Delete(zipPath); } catch { }
+            }
+            Refresh();
+        }
+
+        /// A portable Everything keeps running after Xilonen exits (it is a search service, never a child process),
+        /// so before its folder is replaced it is asked to exit through its own command line.
+        static void StopEverythingIn(string folder)
+        {
+            string exe = Path.Combine(folder, "Everything.exe");
+            if (!File.Exists(exe) || Process.GetProcessesByName("Everything").Length == 0) return;
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(exe, "-exit") { UseShellExecute = false, CreateNoWindow = true }))
+                    p?.WaitForExit(5000);
+            }
+            catch { return; }
+            for (int i = 0; i < 50 && EverythingClient.IsRunning; i++) Thread.Sleep(100);
+            Thread.Sleep(300); // let it release Everything.db
         }
 
         public string YtDlpVersion()

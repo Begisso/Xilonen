@@ -805,11 +805,21 @@ namespace Xilonen
 
             var tools = XTheme.Sub("Tools");
             var tl = player.Tools;
+            bool updateAll;
+            var all = tl.AllToInstall(out updateAll);
+            if (all.Count > 0)
+            {
+                tools.DropDownItems.Add(Theme.Item((updateAll ? "Update all tools (" : "Install all missing tools (") + Tools.Names(all) + ")", delegate { InstallAllTools(); }));
+                tools.DropDownItems.Add(new ToolStripSeparator());
+            }
             tools.DropDownItems.Add(Theme.Item(tl.HasYtDlp ? "Update yt-dlp" : "Install yt-dlp (online search & streaming)", delegate { InstallTool(Tools.Kind.YtDlp); }));
             tools.DropDownItems.Add(Theme.Item(tl.HasFfmpeg ? "Reinstall ffmpeg" : "Install ffmpeg (Opus/Ogg/APE..., video)", delegate { InstallTool(Tools.Kind.Ffmpeg); }));
             tools.DropDownItems.Add(Theme.Item(tl.Deno != null ? "Reinstall Deno" : "Install Deno (YouTube JavaScript checks)", delegate { InstallTool(Tools.Kind.Deno); }));
+            if (tl.CanInstall(Tools.Kind.Everything))
+                tools.DropDownItems.Add(Theme.Item(tl.Everything != null ? "Update Everything" : "Install Everything (instant search of all drives)", delegate { InstallTool(Tools.Kind.Everything); }));
             tools.DropDownItems.Add(new ToolStripSeparator());
-            var info = new ToolStripMenuItem("yt-dlp: " + (tl.YtDlp ?? "not found") + "\nffmpeg: " + (tl.Ffmpeg ?? "not found") + "\nDeno: " + (tl.Deno ?? "not found")) { Enabled = false };
+            var info = new ToolStripMenuItem("yt-dlp: " + (tl.YtDlp ?? "not found") + "\nffmpeg: " + (tl.Ffmpeg ?? "not found") + "\nDeno: " + (tl.Deno ?? "not found")
+                                             + "\nEverything: " + (tl.Everything ?? "not found")) { Enabled = false };
             tools.DropDownItems.Add(info);
             tools.DropDownItems.Add(Theme.Item("Open tools folder", delegate { try { Directory.CreateDirectory(tl.Dir); Process.Start("explorer.exe", "\"" + tl.Dir + "\""); } catch { } }));
             m.Items.Add(tools);
@@ -1047,20 +1057,48 @@ namespace Xilonen
 
         bool installing;
 
-        public void InstallTool(Tools.Kind kind)
+        public void InstallTool(Tools.Kind kind) { InstallTools(new List<Tools.Kind> { kind }, false); }
+
+        /// Menu > Tools > Install all missing tools (or Update all tools when nothing is missing).
+        public void InstallAllTools()
+        {
+            bool update;
+            var kinds = player.Tools.AllToInstall(out update);
+            if (kinds.Count == 0) { Notify("All tools are installed.", false); return; }
+            InstallTools(kinds, update);
+        }
+
+        void InstallTools(List<Tools.Kind> kinds, bool update)
         {
             if (installing) { Notify("Another download is still running", true); return; }
-            if (MessageBox.Show(this, "Download " + Tools.Describe(kind) + " from GitHub into\n" + player.Tools.Dir + "?", "Xilonen",
-                                MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            string ask;
+            if (kinds.Count == 1) ask = "Download " + Tools.Describe(kinds[0]) + " from " + Tools.Source(kinds[0]) + " into\n" + player.Tools.Dir + "?";
+            else
+            {
+                ask = (update ? "Update" : "Download") + " these tools into\n" + player.Tools.Dir + "?\n";
+                foreach (var k in kinds) ask += "\n•  " + Tools.Describe(k) + ", from " + Tools.Source(k);
+            }
+            if (MessageBox.Show(this, ask, "Xilonen", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             installing = true;
             status.Progress = 0;
-            player.Tools.Install(kind, (text, frac) => BeginInvokeSafe(() => { status.Progress = frac; Notify(text, false); }), CancellationToken.None)
+            player.Tools.InstallMany(kinds, (text, frac) => BeginInvokeSafe(() => { status.Progress = frac; Notify(text, false); }), CancellationToken.None)
                 .ContinueWith(t => BeginInvokeSafe(() =>
                 {
                     installing = false;
                     status.Progress = -1;
-                    if (t.IsFaulted) Notify("Download failed: " + Online.Short(t.Exception), true);
-                    else Notify(kind + " is ready.", false);
+                    if (t.IsFaulted) { Notify("Download failed: " + Online.Short(t.Exception), true); UpdateStatus(); return; }
+                    var failed = t.Result;
+                    var ready = kinds.FindAll(k => !failed.ContainsKey(k));
+                    if (failed.Count == 0) Notify(Tools.Names(kinds) + (kinds.Count == 1 ? " is" : " are") + " ready.", false);
+                    else if (kinds.Count == 1) Notify("Download failed: " + failed[kinds[0]], true);
+                    else
+                    {
+                        var why = new List<string>();
+                        foreach (var f in failed) why.Add(Tools.Name(f.Key) + ": " + f.Value);
+                        Notify((ready.Count > 0 ? Tools.Names(ready) + (ready.Count == 1 ? " is" : " are") + " ready. " : "") + "Failed - " + string.Join("; ", why), true);
+                    }
+                    // a freshly installed portable Everything has to run before search can use it
+                    if (ready.Contains(Tools.Kind.Everything) && !EverythingClient.IsRunning) EverythingClient.Start();
                     UpdateStatus();
                 }), TaskScheduler.Default);
         }

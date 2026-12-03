@@ -1,5 +1,13 @@
 # History
 
+## 1.2 · 2026-12-03
+
+- **Install Everything from Xilonen.** *Menu › Tools › Install Everything* downloads the newest portable Everything from voidtools.com into `tools\everything` and starts it. The "Everything isn't installed" message in the search panel offers the same button. An Everything you installed yourself is still found and used as before.
+  - Like any Everything without its service, the portable copy may ask for administrator rights when it starts, to read the NTFS drive index.
+  - *Update Everything* keeps its settings and index, and closes the running copy first.
+- **Install all tools at once.** *Menu › Tools › Install all missing tools* fetches yt-dlp, ffmpeg, Deno and Everything one after another after a single confirmation, with overall progress in the status bar. When nothing is missing it becomes *Update all tools*.
+- The exe now reports its version (1.2) in its file properties.
+
 ## 1.1.1 · 2026-11-29
 
 - **Downloads no longer fail with "Illegal characters in path".** The yt-dlp file-name template was run through a Windows path API that rejects the `|` in it, so every service download failed before it started. Names from the web and from imported sheets are now handled without those APIs everywhere (downloads, tag reading, Excel/M3U import, Internet Archive albums).

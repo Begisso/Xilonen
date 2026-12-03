@@ -527,7 +527,7 @@ namespace Xilonen
                 Results.SetItems(res);
                 string why = exe != null ? "Everything isn't running" : "Everything isn't installed";
                 SetStatus(why + " - searched " + index.Count + " files in your library folders instead (" + res.Count + " found).", true,
-                          exe != null ? "Start Everything" : "Get Everything",
+                          exe != null ? "Start Everything" : "Install Everything",
                           () =>
                           {
                               if (exe != null)
@@ -538,7 +538,7 @@ namespace Xilonen
                                   t.Tick += delegate { t.Dispose(); Run(); };
                                   t.Start();
                               }
-                              else { try { Process.Start("https://www.voidtools.com/downloads/"); } catch { } }
+                              else InstallTool?.Invoke(Tools.Kind.Everything);
                           });
             };
             if (index.Ready) { fallback(); return; }

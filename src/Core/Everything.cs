@@ -72,6 +72,8 @@ namespace Xilonen
             candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Everything", "Everything.exe"));
             candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Everything", "Everything.exe"));
             candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything 1.5a", "Everything64.exe"));
+            string tools = Tools.Current?.Dir; // portable copy from Menu > Tools (last: an installed Everything wins)
+            if (tools != null) candidates.Add(Path.Combine(tools, "everything", "Everything.exe"));
             foreach (var c in candidates) if (File.Exists(c)) return c;
             return null;
         }

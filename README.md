@@ -64,15 +64,16 @@ It is one ~0.6 MB exe with no installer. It runs on the .NET Framework 4.8 that 
 
 ## Optional helpers
 
-Local MP3/FLAC/AAC/WAV playback needs nothing extra. Install these only for what you need (**Menu › Tools**). Each downloads from its official GitHub release into `tools\` next to the exe:
+Local MP3/FLAC/AAC/WAV playback needs nothing extra. Install these only for what you need (**Menu › Tools**), or all at once with **Install all missing tools**. Each downloads from its official release into `tools\` next to the exe:
 
 | Tool | Needed for |
 |---|---|
 | **yt-dlp** | YouTube, YouTube Music, Niconico, Bilibili and any other yt-dlp site (search, playback and downloads) |
 | **ffmpeg** | Opus/Ogg/APE/WV/... files, HLS streams, and the video window |
 | **Deno** | yt-dlp uses it to solve YouTube's JavaScript checks |
+| **Everything** | instant search of all your drives (the portable version from [voidtools.com](https://www.voidtools.com)) |
 
-Copies already on your `PATH` are used automatically. Everything comes from [voidtools.com](https://www.voidtools.com).
+Copies already on your `PATH` are used automatically, and so is an Everything you installed yourself.
 
 Some services block certain regions or networks. **Menu › Online › Proxy** applies to searches, yt-dlp and ffmpeg (socks proxies apply to yt-dlp only).
 

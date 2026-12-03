@@ -298,6 +298,17 @@ namespace Xilonen
             }
             finally { Marshal.FreeHGlobal(p); }
             Info("Everything running: " + EverythingClient.IsRunning + ", installed at: " + (EverythingClient.FindInstall() ?? "not found"));
+
+            // Menu > Tools > Install Everything: the newest stable portable x64 zip from voidtools' downloads page
+            string page = "<a href=\"/Everything-1.4.1.1026.x64.zip\">old</a> <a href=\"/Everything-1.4.1.1032.x64.en-US.zip\">lang</a>"
+                        + "<a href=\"/Everything-1.4.1.1032.x64.zip\">new</a> <a href=\"/Everything-1.4.1.1032.x64.Lite.zip\">lite</a>"
+                        + "<a href=\"/Everything-1.4.1.1032.x64-Setup.exe\">setup</a> <a href=\"/Everything-1.5.0.1400a.x64.zip\">alpha</a>"
+                        + "<a href=\"/Everything-1.4.1.1032.x86.zip\">x86</a>";
+            string zip = Tools.ParseEverythingZip(page);
+            Check(zip == "https://www.voidtools.com/Everything-1.4.1.1032.x64.zip", "everything download link: newest stable portable x64", zip ?? "null");
+            Check(Tools.ParseEverythingZip("<html>no links</html>") == null && Tools.ParseEverythingZip(null) == null, "everything download link: none -> fallback");
+            Check(Tools.Names(new[] { Tools.Kind.YtDlp, Tools.Kind.Ffmpeg, Tools.Kind.Everything }) == "yt-dlp, ffmpeg and Everything"
+                  && Tools.Names(new[] { Tools.Kind.Deno }) == "Deno", "tool names list");
         }
 
         // ---------------------------------------------------------------- DSP
@@ -499,6 +510,24 @@ namespace Xilonen
                 Check(all.Count > 10 && !dup, "all online (no yt-dlp here: Audius + Archive)", all.Count + " results; " + (warn ?? "no warnings"));
             }
             catch (Exception ex) { Check(false, "all online", ex.Message); }
+            try
+            {
+                string link = Tools.ParseEverythingZip(Net.GetString(Tools.EverythingPage, ct));
+                Check(link != null, "voidtools downloads page lists a portable x64 zip", link ?? "none found (the fallback build would be used)");
+            }
+            catch (Exception ex) { Check(false, "voidtools downloads page", ex.Message); }
+            // the real install path (look-up, download, unpack) into a throwaway tools folder; the exe is not run
+            var prev = Tools.Current;
+            try
+            {
+                var tl = new Tools(Path.Combine(dir, "tools"));
+                var failed = tl.InstallMany(new[] { Tools.Kind.Everything }, null, ct).Result;
+                string exe = Path.Combine(dir, "tools", "everything", "Everything.exe");
+                Check(failed.Count == 0 && File.Exists(exe) && new FileInfo(exe).Length > 500000, "install portable Everything into the tools folder",
+                      failed.Count > 0 ? failed[Tools.Kind.Everything] : Fmt.Size(File.Exists(exe) ? new FileInfo(exe).Length : 0));
+            }
+            catch (Exception ex) { Check(false, "install portable Everything", ex.GetBaseException().Message); }
+            finally { Tools.Current = prev; }
         }
     }
 }
