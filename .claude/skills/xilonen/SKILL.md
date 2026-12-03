@@ -50,6 +50,7 @@ Keep further edits there small and commented.
 - **Child processes** (yt-dlp, ffmpeg, ffprobe) go through `Proc.Info` (UTF-8, quoting, PATH with tools) and `ChildProcesses.Adopt` (kill-on-close job).
 - **Everything is never a child process.** It is a long-running indexer the user keeps; `EverythingClient.Start` launches it with `-startup`, not adopted. An installed Everything (found by `FindInstall` via the registry and Program Files) always wins over the portable `tools\everything\Everything.exe`, and Xilonen offers no install item for it (`Tools.CanInstall`). Replacing the portable copy sends it `-exit` first and carries `Everything.ini`/`Everything.db` over.
 - **Tool installs** go through `Tools.InstallNow` (download to `<folder>.download.zip`, unpack to `<folder>.new`, swap). `InstallMany` runs them one after another for *Install all*; voidtools has no "latest" URL, so `ParseEverythingZip` reads the downloads page (stable `Everything-x.x.x.x.x64.zip` only) with `EverythingFallbackUrl` as backup. Keep the fallback build current when touching this.
+- **Antivirus holds fresh files.** On the dev machine ESET Security keeps newly unpacked exes open for ~5 s on D: (not in %TEMP% on C:), so an immediate `Directory.Move` of the staging folder fails with "Access denied". Every folder swap goes through `Tools.MoveDir` (retries up to 30 s). Test installs next to the exe, not in %TEMP%, or this hides.
 - **Source text:** keep icon glyphs as `\uE7xx` escapes. Tools that write files may turn `\u` escapes into raw private-use characters; re-escape them (PUA and control chars) before committing.
 
 ## Environment facts (as of 2026-11)
@@ -85,4 +86,5 @@ The repo is the user's (github.com/Begisso/Xilonen; commit as `Begisso <56500027
 - **2026-12-03 · 1.2**:
   - Everything as a fourth tool: *Install Everything* puts the portable build from voidtools.com in `tools\everything` and starts it; the search panel's "isn't installed" button uses it.
   - *Install all missing tools* / *Update all tools*: one confirmation, sequential installs, overall progress.
+  - Fixed: every tool install failed at the final rename under ESET (AV lock on fresh files); `MoveDir` retries.
   - Assembly version now follows the release (1.2.0.0); it had stayed at 1.0.0.0 through 1.1.1.

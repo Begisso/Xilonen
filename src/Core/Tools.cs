@@ -503,17 +503,31 @@ namespace Xilonen
                 {
                     string old = target + ".old";
                     if (Directory.Exists(old)) Directory.Delete(old, true);
-                    try { Directory.Move(target, old); }
-                    catch (IOException) when (kind == Kind.Everything) { throw new IOException("Everything in the tools folder is still running - exit it from its tray icon and try again"); }
+                    try { MoveDir(target, old, ct); }
+                    catch (Exception ex) when (kind == Kind.Everything && (ex is IOException || ex is UnauthorizedAccessException))
+                    { throw new IOException("Everything in the tools folder is still running - exit it from its tray icon and try again"); }
                     try { Directory.Delete(old, true); } catch { }
                 }
-                Directory.Move(staging, target);
+                MoveDir(staging, target, ct);
             }
             finally
             {
                 try { File.Delete(zipPath); } catch { }
             }
             Refresh();
+        }
+
+        /// On-access antivirus scanners hold freshly unpacked exes open for a few seconds (ESET: ~5 s for yt-dlp's
+        /// folder), and renaming the folder fails with "Access denied" meanwhile - so the swap retries for up to 30 s.
+        static void MoveDir(string from, string to, CancellationToken ct)
+        {
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                try { Directory.Move(from, to); return; }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && sw.ElapsedMilliseconds < 30000 && !ct.IsCancellationRequested)
+                { Thread.Sleep(250); }
+            }
         }
 
         /// A portable Everything keeps running after Xilonen exits (it is a search service, never a child process),

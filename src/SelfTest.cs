@@ -516,18 +516,25 @@ namespace Xilonen
                 Check(link != null, "voidtools downloads page lists a portable x64 zip", link ?? "none found (the fallback build would be used)");
             }
             catch (Exception ex) { Check(false, "voidtools downloads page", ex.Message); }
-            // the real install path (look-up, download, unpack) into a throwaway tools folder; the exe is not run
+            // the real install path (look-up, download, unpack, swap) into a throwaway tools folder next to the exe, like the
+            // real one: antivirus treats that drive differently from %TEMP% (ESET locks fresh exes there). The exe is not run.
             var prev = Tools.Current;
+            string toolsDir = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "selftest-tools-" + Guid.NewGuid().ToString("N").Substring(0, 6));
             try
             {
-                var tl = new Tools(Path.Combine(dir, "tools"));
+                var tl = new Tools(toolsDir);
+                var sw = Stopwatch.StartNew();
                 var failed = tl.InstallMany(new[] { Tools.Kind.Everything }, null, ct).Result;
-                string exe = Path.Combine(dir, "tools", "everything", "Everything.exe");
-                Check(failed.Count == 0 && File.Exists(exe) && new FileInfo(exe).Length > 500000, "install portable Everything into the tools folder",
-                      failed.Count > 0 ? failed[Tools.Kind.Everything] : Fmt.Size(File.Exists(exe) ? new FileInfo(exe).Length : 0));
+                string exe = Path.Combine(toolsDir, "everything", "Everything.exe");
+                Check(failed.Count == 0 && File.Exists(exe) && new FileInfo(exe).Length > 500000, "install portable Everything into a tools folder next to the exe",
+                      failed.Count > 0 ? failed[Tools.Kind.Everything] : Fmt.Size(File.Exists(exe) ? new FileInfo(exe).Length : 0) + " in " + sw.ElapsedMilliseconds + " ms");
             }
             catch (Exception ex) { Check(false, "install portable Everything", ex.GetBaseException().Message); }
-            finally { Tools.Current = prev; }
+            finally
+            {
+                Tools.Current = prev;
+                for (int i = 0; i < 40 && Directory.Exists(toolsDir); i++) { try { Directory.Delete(toolsDir, true); } catch { Thread.Sleep(250); } }
+            }
         }
     }
 }

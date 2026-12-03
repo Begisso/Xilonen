@@ -6,6 +6,7 @@
   - Like any Everything without its service, the portable copy may ask for administrator rights when it starts, to read the NTFS drive index.
   - *Update Everything* keeps its settings and index, and closes the running copy first.
 - **Install all tools at once.** *Menu › Tools › Install all missing tools* fetches yt-dlp, ffmpeg, Deno and Everything one after another after a single confirmation, with overall progress in the status bar. When nothing is missing it becomes *Update all tools*.
+- **Tool installs no longer fail with "Access denied"** when antivirus is still scanning the files it just unpacked (seen with ESET: every install failed on the final step). The last step now waits for the scan.
 - The exe now reports its version (1.2) in its file properties.
 
 ## 1.1.1 · 2026-11-29
