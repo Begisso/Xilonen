@@ -27,7 +27,7 @@ namespace Xilonen
     static class Decoders
     {
         /// Opens a local file or URL. Media Foundation first (in-process, cheapest), ffmpeg as fallback / for formats MF lacks.
-        public static IAudioDecoder Open(string location, int rate, Dictionary<string, string> headers, double durationHint, bool isUrl)
+        public static IAudioDecoder Open(string location, int rate, Dictionary<string, string> headers, double durationHint, bool isUrl, CancellationToken ct = default(CancellationToken))
         {
             string ffmpeg = Tools.Current?.Ffmpeg;
             string ext = "";
@@ -39,17 +39,21 @@ namespace Xilonen
             Exception first = null;
             if (ffFirst)
             {
-                try { return new FfmpegDecoder(ffmpeg, location, headers, rate, durationHint, isUrl); }
+                try { return new FfmpegDecoder(ffmpeg, location, headers, rate, durationHint, isUrl, ct); }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { first = ex; }
             }
+            ct.ThrowIfCancellationRequested();
             if (!hls)
             {
                 try { return new MfDecoder(location, rate, durationHint); }
                 catch (Exception ex) { if (first == null) first = ex; }
             }
+            ct.ThrowIfCancellationRequested();
             if (!ffFirst && ffmpeg != null)
             {
-                try { return new FfmpegDecoder(ffmpeg, location, headers, rate, durationHint, isUrl); }
+                try { return new FfmpegDecoder(ffmpeg, location, headers, rate, durationHint, isUrl, ct); }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { first = ex; }
             }
             if (ffmpeg == null && (Media.PreferFfmpeg(ext) || hls || first != null))
@@ -126,6 +130,7 @@ namespace Xilonen
         int pendPos, pendFrames;
         float[] tmp = new float[0];
         bool eof;
+        volatile bool interrupted;
         double position, skipTo = -1;
         readonly double duration;
         readonly bool canSeek = true;
@@ -241,17 +246,26 @@ namespace Xilonen
         public int Read(float[] dst, int frames)
         {
             int done = 0;
+            int emptyReads = 0;
             while (done < frames)
             {
+                if (interrupted) { interrupted = false; return -1; }
                 if (pendFrames > 0)
                 {
+                    emptyReads = 0;
                     int n = Math.Min(pendFrames, frames - done);
                     Array.Copy(pend, pendPos * 2, dst, done * 2, n * 2);
                     pendPos += n; pendFrames -= n; done += n;
                     continue;
                 }
                 if (eof) break;
+                bool skipping = skipTo >= 0;
                 Fetch();
+                if (pendFrames == 0 && !eof && !skipping && skipTo < 0)
+                {
+                    if (++emptyReads >= 200) break;
+                }
+                else emptyReads = 0;
             }
             position += done / (double)outRate;
             return done;
@@ -362,9 +376,10 @@ namespace Xilonen
             resampler?.Reset();
             skipTo = seconds;
             position = seconds;
+            interrupted = false;
         }
 
-        public void Interrupt() { }
+        public void Interrupt() { interrupted = true; }
 
         public void Dispose()
         {
@@ -401,7 +416,7 @@ namespace Xilonen
         public bool CanSeek { get { return true; } }
         public string Info { get { return info; } }
 
-        public FfmpegDecoder(string ffmpeg, string location, Dictionary<string, string> hdrs, int outRate, double durationHint, bool url)
+        public FfmpegDecoder(string ffmpeg, string location, Dictionary<string, string> hdrs, int outRate, double durationHint, bool url, CancellationToken ct = default(CancellationToken))
         {
             exe = ffmpeg; input = location; headers = hdrs; rate = outRate; duration = durationHint; isUrl = url;
             Launch(0);
@@ -409,6 +424,7 @@ namespace Xilonen
             int waited = 0;
             while (waited < (isUrl ? 20000 : 6000))
             {
+                if (ct.IsCancellationRequested) { Dispose(); ct.ThrowIfCancellationRequested(); }
                 Process p = proc;
                 if (p == null) break;
                 if (p.HasExited)

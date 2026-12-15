@@ -128,7 +128,7 @@ namespace Xilonen
 
         public void Sync()
         {
-            play.Glyph = player.State == PlayState.Playing || player.State == PlayState.Loading ? Ic.Pause : Ic.Play;
+            play.Glyph = player.ShowsPause ? Ic.Pause : Ic.Play;
             Seek.A = player.LoopA; Seek.B = player.LoopB; Seek.LoopOn = player.LoopOn;
             Seek.Sections = player.CurrentSections;
             Tick();

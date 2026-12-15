@@ -65,6 +65,13 @@ namespace Xilonen
         {
             TopMost = player.Cfg.MiniTopmost;
             hidden = false;
+            bool onScreen = false;
+            foreach (var s in Screen.AllScreens) if (s.WorkingArea.IntersectsWith(shownBounds)) { onScreen = true; break; }
+            if (!onScreen)
+            {
+                var wa = Screen.PrimaryScreen.WorkingArea;
+                shownBounds = new Rectangle(wa.Right - Width - Theme.S(24), wa.Bottom - Height - Theme.S(24), Width, Height);
+            }
             Bounds = shownBounds;
             Show();
             host.Sync();
@@ -179,7 +186,7 @@ namespace Xilonen
 
             public void Sync()
             {
-                play.Glyph = player.State == PlayState.Playing || player.State == PlayState.Loading ? Ic.Pause : Ic.Play;
+                play.Glyph = player.ShowsPause ? Ic.Pause : Ic.Play;
                 marquee = 0;
                 Invalidate();
             }

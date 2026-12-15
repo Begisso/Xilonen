@@ -1,5 +1,12 @@
 # History
 
+## 1.2.1 · 2026-12-15
+
+- **Fixed playback getting stuck on pause, seek, or track end.**
+  - Resuming after pausing could stall forever when the audio device buffer was completely full: the render thread skipped restarting WASAPI, and subsequent seeks or track switches skipped resetting the stopped device buffer.
+  - Fixed pausing while buffering or at the end of a track, short tracks under 1024 frames hanging before start, driver stalls while draining at track end, a `Seek()` race that could interrupt its own ffmpeg restart, and stale end-of-track markers carrying across track changes.
+  - Clicking Play/Pause while a track is still opening (such as on startup resume) now toggles whether it starts paused, and restoring from the mini player no longer bounces back if an off-screen position or minimize resize occurs.
+
 ## 1.2 · 2026-12-03
 
 - **Install Everything from Xilonen.** *Menu › Tools › Install Everything* downloads the newest portable Everything from voidtools.com into `tools\everything` and starts it. The "Everything isn't installed" message in the search panel offers the same button. An Everything you installed yourself is still found and used as before.

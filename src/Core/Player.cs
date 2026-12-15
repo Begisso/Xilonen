@@ -21,6 +21,7 @@ namespace Xilonen
         public ResolvedMedia Media;
         public IAudioDecoder Decoder;
         public bool WantVideo;
+        public int Gen;
     }
 
     /// Playlists on disk (one .xpl per playlist, written in the background when dirty).
@@ -96,6 +97,8 @@ namespace Xilonen
         Control ui;
 
         public PlayState State { get; private set; }
+        public bool LoadPaused { get; private set; }
+        public bool ShowsPause { get { return State == PlayState.Playing || (State == PlayState.Loading && !LoadPaused); } }
         public Track Current { get; private set; }
         public Playlist CurrentList { get; private set; }
         public PlayToken CurrentToken { get; private set; }
@@ -107,7 +110,7 @@ namespace Xilonen
         public event Action TrackChanged, StateChanged, LoopChanged, PresetsChanged, EqReplaced;
         public event Action<string> Notice;
 
-        int openGen;
+        int openGen, prepareGen;
         CancellationTokenSource openCts;
         PlayToken prepared;
         bool preparing;
@@ -185,13 +188,16 @@ namespace Xilonen
             openCts = new CancellationTokenSource();
             var ct = openCts.Token;
             int gen = ++openGen;
+            preparing = false;
+            prepareFailed = null;
             CancelPrepared();
             StopVideo();
             ClearLoopSilently();
             bool wantVideo = WantVideoFor(t);
-            var tok = new PlayToken { Track = t, List = list, WantVideo = wantVideo };
+            var tok = new PlayToken { Track = t, List = list, WantVideo = wantVideo, Gen = gen };
             Current = t; CurrentList = list; CurrentToken = tok; lastIndex = index;
             t.Error = null;
+            LoadPaused = paused;
             State = PlayState.Loading;
             Engine.IsPaused = paused;
             if (history.Count == 0 || history[history.Count - 1] != t) { history.Add(t); if (history.Count > 500) history.RemoveAt(0); }
@@ -202,20 +208,26 @@ namespace Xilonen
 
             Task.Run(() => OpenDecoder(tok, wantVideo, ct), ct).ContinueWith(task =>
             {
+                if (gen != openGen || ui == null || ui.IsDisposed)
+                {
+                    if (task.Status == TaskStatus.RanToCompletion) try { task.Result.Dispose(); } catch { }
+                    return;
+                }
                 OnUi(() =>
                 {
                     if (gen != openGen)
                     {
-                        if (task.Status == TaskStatus.RanToCompletion) task.Result.Dispose();
+                        if (task.Status == TaskStatus.RanToCompletion) try { task.Result.Dispose(); } catch { }
                         return;
                     }
-                    if (task.IsCanceled) return;
+                    if (task.IsCanceled) { Fail(tok, "Opening cancelled"); return; }
                     if (task.IsFaulted) { Fail(tok, Online.Short(task.Exception)); return; }
                     var dec = task.Result;
                     tok.Decoder = dec;
                     ApplyMedia(tok);
+                    Engine.IsPaused = LoadPaused;
                     Engine.Open(dec, tok, startAt);
-                    State = paused ? PlayState.Paused : PlayState.Playing;
+                    State = LoadPaused ? PlayState.Paused : PlayState.Playing;
                     StateChanged?.Invoke();
                     TrackChanged?.Invoke();
                     StartVideo(tok, startAt);
@@ -238,15 +250,15 @@ namespace Xilonen
             if (t.IsLocal)
             {
                 if (!File.Exists(t.Location)) throw new FileNotFoundException("File not found: " + t.Location);
-                return Decoders.Open(t.Location, rate, null, t.Duration, false);
+                return Decoders.Open(t.Location, rate, null, t.Duration, false, ct);
             }
             for (int attempt = 0; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
                 var res = Online.Resolve(t, wantVideo, Tools.HasFfmpeg, ct);
                 tok.Media = res;
-                try { return Decoders.Open(res.AudioUrl, rate, res.Headers, res.Duration > 0 ? res.Duration : t.Duration, true); }
-                catch when (attempt == 0) { Online.Forget(t); } // stream URL may have expired: resolve again once
+                try { return Decoders.Open(res.AudioUrl, rate, res.Headers, res.Duration > 0 ? res.Duration : t.Duration, true, ct); }
+                catch when (attempt == 0 && !ct.IsCancellationRequested) { Online.Forget(t); } // stream URL may have expired: resolve again once
             }
         }
 
@@ -299,7 +311,7 @@ namespace Xilonen
                 case PlayState.Paused:
                     Engine.IsPaused = false; State = PlayState.Playing; break;
                 case PlayState.Loading:
-                    return;
+                    LoadPaused = !LoadPaused; Engine.IsPaused = LoadPaused; break;
                 default:
                     if (Current != null && CurrentList != null)
                     {
@@ -319,6 +331,9 @@ namespace Xilonen
         {
             openCts?.Cancel();
             ++openGen;
+            preparing = false;
+            prepareFailed = null;
+            LoadPaused = false;
             CancelPrepared();
             StopVideo();
             Engine.Stop();
@@ -427,16 +442,22 @@ namespace Xilonen
             if (t == Current || t == prepareFailed) return;
             preparing = true;
             int gen = openGen;
+            prepareGen = gen;
             bool wantVideo = WantVideoFor(t);
-            var tok = new PlayToken { Track = t, List = list, WantVideo = wantVideo };
+            var tok = new PlayToken { Track = t, List = list, WantVideo = wantVideo, Gen = gen };
             var ct = openCts != null ? openCts.Token : CancellationToken.None;
             Task.Run(() => OpenDecoder(tok, wantVideo, ct), ct).ContinueWith(task =>
             {
+                if (gen != openGen || ui == null || ui.IsDisposed)
+                {
+                    if (task.Status == TaskStatus.RanToCompletion) try { task.Result.Dispose(); } catch { }
+                    return;
+                }
                 OnUi(() =>
                 {
-                    preparing = false;
-                    if (task.Status != TaskStatus.RanToCompletion) { prepareFailed = t; return; }
-                    if (gen != openGen || State == PlayState.Stopped || LoopOn) { task.Result.Dispose(); return; }
+                    if (gen == prepareGen) preparing = false;
+                    if (task.Status != TaskStatus.RanToCompletion) { if (gen == openGen) prepareFailed = t; return; }
+                    if (gen != openGen || State == PlayState.Stopped || LoopOn) { try { task.Result.Dispose(); } catch { } return; }
                     tok.Decoder = task.Result;
                     prepared = tok;
                     Engine.SetNext(new PendingTrack { Decoder = task.Result, Token = tok });
@@ -449,7 +470,7 @@ namespace Xilonen
         {
             // 1. the engine moved on to the pre-buffered track (gapless)
             var heard = Engine.HeardToken as PlayToken;
-            if (heard != null && heard != CurrentToken && heard == prepared && State != PlayState.Stopped)
+            if (heard != null && heard != CurrentToken && (heard == prepared || heard.Gen == openGen) && State != PlayState.Stopped)
             {
                 prepared = null;
                 CurrentToken = heard; Current = heard.Track; CurrentList = heard.List;
@@ -467,7 +488,7 @@ namespace Xilonen
                 consecutiveErrors = 0;
 
             // 2. reached the end
-            if (State == PlayState.Playing && Engine.Ended)
+            if (State == PlayState.Playing && Engine.Ended && ReferenceEquals(Engine.EndedToken, CurrentToken))
             {
                 string err = Engine.HeardError;
                 if (err != null && CurrentToken != null) Fail(CurrentToken, err);

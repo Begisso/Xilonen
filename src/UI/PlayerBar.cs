@@ -92,7 +92,7 @@ namespace Xilonen
         public void Sync()
         {
             var c = player.Cfg;
-            play.Glyph = player.State == PlayState.Playing || player.State == PlayState.Loading ? Ic.Pause : Ic.Play;
+            play.Glyph = player.ShowsPause ? Ic.Pause : Ic.Play;
             shuffle.Active = c.Shuffle;
             repeat.Active = c.Repeat != RepeatMode.Off;
             repeat.Glyph = c.Repeat == RepeatMode.One ? Ic.RepeatOne : Ic.RepeatAll;

@@ -38,7 +38,7 @@ namespace Xilonen
         Form fullscreen;
         Playlist active;
         Playlist transient;                  // "Listen" from search results
-        bool exiting, everShown, compact, inMini;
+        bool exiting, everShown, compact, inMini, restoring;
         int fullHeight;
         int lastMeta = -1, saveTick, lastNoticeTick;
         string notice = "";
@@ -368,7 +368,7 @@ namespace Xilonen
             bar.Sync();
             mini.Sync();
             videoPanel.Bar.Sync();
-            taskbar.SetPlaying(player.State == PlayState.Playing || player.State == PlayState.Loading);
+            taskbar.SetPlaying(player.ShowsPause);
             playlists.List.Invalidate();
             UpdateStatus();
             if (player.State == PlayState.Stopped) bar.TickPosition();
@@ -1298,20 +1298,25 @@ namespace Xilonen
         public void ShowFromTray()
         {
             if (exiting) return;
-            if (inMini) { inMini = false; mini.HideMini(); }
-            if (!Visible) Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = cfg.WinMax ? FormWindowState.Maximized : FormWindowState.Normal;
-            Activate();
-            Win32.SetForegroundWindow(Handle);
-            if (eq != null && eq.Visible) eq.View.SetActive(true);
-            UpdateVideoArea();
+            restoring = true;
+            try
+            {
+                if (inMini) { inMini = false; mini.HideMini(); }
+                if (!Visible) Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = cfg.WinMax ? FormWindowState.Maximized : FormWindowState.Normal;
+                Activate();
+                Win32.SetForegroundWindow(Handle);
+                if (eq != null && eq.Visible) eq.View.SetActive(true);
+                UpdateVideoArea();
+            }
+            finally { restoring = false; }
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
             if (!everShown) return;
-            if (WindowState == FormWindowState.Minimized && Visible)
+            if (!restoring && WindowState == FormWindowState.Minimized && Visible)
             {
                 if (cfg.MinimizeTo == MinimizeMode.Tray) HideToTray();
                 else if (cfg.MinimizeTo == MinimizeMode.MiniPlayer) EnterMini(); // stays minimized+hidden; restoring un-minimizes

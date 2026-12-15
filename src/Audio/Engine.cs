@@ -43,6 +43,7 @@ namespace Xilonen
         volatile object heardToken;
         volatile Marker heardMarker;
         volatile bool ended;
+        volatile object endedToken;
 
         // ---- ring
         readonly float[] ring = new float[RingFrames * 2];
@@ -114,6 +115,7 @@ namespace Xilonen
         public double Position { get { return BitConverter.Int64BitsToDouble(Interlocked.Read(ref posBits)); } }
         public object HeardToken { get { return heardToken; } }
         public bool Ended { get { return ended; } }
+        public object EndedToken { get { return endedToken; } }
         public string HeardInfo { get { var m = heardMarker; return m != null ? m.Info : ""; } }
         public string HeardError { get { var m = heardMarker; return m != null ? m.Error : null; } }
 
@@ -141,6 +143,8 @@ namespace Xilonen
         {
             var old = cur;
             ended = false;
+            endedToken = null;
+            SetPositionNow(startAt);
             Post(() =>
             {
                 DisposeDecoder(cur);
@@ -161,8 +165,13 @@ namespace Xilonen
         public void Seek(double t)
         {
             ended = false;
+            endedToken = null;
+            var target = cur;
+            var gate = new object();
+            bool ran = false;
             Post(() =>
             {
+                lock (gate) { ran = true; }
                 var d = cur;
                 if (d == null || !d.CanSeek) return;
                 try { d.Seek(Math.Max(0, t)); }
@@ -171,7 +180,7 @@ namespace Xilonen
                 feederIdle = false;
                 atEnd = false;
             });
-            cur?.Interrupt();
+            lock (gate) { if (!ran) target?.Interrupt(); }
             SetPositionNow(t);
         }
 
@@ -193,6 +202,7 @@ namespace Xilonen
             heardToken = null;
             heardMarker = null;
             ended = false;
+            endedToken = null;
             SetPositionNow(0);
         }
 
@@ -512,12 +522,14 @@ namespace Xilonen
                 if (RateChanged) { lock (ringLock) { rPos = wPos; markers.Clear(); ringGen++; devGen = ringGen; } }
                 lastGain = 0;
                 int idleSince = Environment.TickCount;
+                int drainPad = -1, drainTick = 0;
                 var waits = new WaitHandle[] { evt, renderWake, stopEvt };
+                var idleWaits = new WaitHandle[] { renderWake, stopEvt };
 
                 while (!stopEvt.WaitOne(0) && !reopenDevice)
                 {
                     if (started) WaitHandle.WaitAny(waits, 200);
-                    else WaitHandle.WaitAny(new WaitHandle[] { renderWake, stopEvt }, 250);
+                    else WaitHandle.WaitAny(idleWaits, 250);
                     if (stopEvt.WaitOne(0) || reopenDevice) break;
                     RenderLoops++;
                     devStarted = started;
@@ -525,14 +537,16 @@ namespace Xilonen
                     var snap = Snapshot;
                     if (snap != applied) { Dsp.Apply(snap); applied = snap; }
 
-                    // ring was cleared (open/seek): drop whatever the device still holds
+                    // ring was cleared (open/seek): drop whatever the device still holds (even if stopped on pause)
                     int gen;
                     lock (ringLock) gen = ringGen;
                     if (gen != devGen)
                     {
-                        if (started) { client.Stop(); client.Reset(); started = false; }
+                        if (started) { client.Stop(); started = false; }
+                        client.Reset();
                         devGen = gen;
                         lastGain = 0;
+                        drainPad = -1;
                     }
 
                     bool paused = Paused;
@@ -547,6 +561,14 @@ namespace Xilonen
                         continue;
                     }
                     if (paused && !started) { UpdatePosition(pad, rate); continue; }
+                    if (!paused && !started && pad > 0)
+                    {
+                        // resume the buffered frames retained when pausing before checking avail <= 0
+                        Check(client.Start(), "Start output");
+                        started = true;
+                        Active = true;
+                        idleSince = Environment.TickCount;
+                    }
 
                     int avail = bufFrames - pad;
                     if (avail <= 0) { UpdatePosition(pad, rate); continue; }
@@ -560,16 +582,33 @@ namespace Xilonen
                     }
 
                     int n = (int)Math.Min(avail, ringAvail);
+                    if (paused && started && n == 0)
+                    {
+                        client.Stop();
+                        started = false;
+                        Active = false;
+                        lastGain = 0;
+                        UpdatePosition(pad, rate);
+                        continue;
+                    }
                     if (n == 0 && EndQueued())
                     {
                         // nothing more will come: let the device drain (no silence padding), then stop the stream
+                        if (started && pad > 0)
+                        {
+                            if (pad != drainPad) { drainPad = pad; drainTick = Environment.TickCount; }
+                            else if (Environment.TickCount - drainTick > 600) pad = 0; // driver stalled while draining
+                        }
+                        else drainPad = -1;
                         UpdatePosition(pad, rate);
-                        if (started && pad == 0) { client.Stop(); client.Reset(); started = false; Active = false; }
+                        if (started && pad == 0) { client.Stop(); client.Reset(); started = false; Active = false; drainPad = -1; }
                         continue;
                     }
-                    if (!started && n < Math.Min(avail, 1024) && !EndQueued()) { continue; } // gather a little before starting
+                    drainPad = -1;
+                    if (!started && n < Math.Min(avail, 1024) && !HasEndMarker()) { continue; } // gather a little before starting
+                    int submit = n > 0 && HasEndMarker() ? n : avail;
                     IntPtr pData;
-                    Check(rc.GetBuffer(avail, out pData), "Output");
+                    Check(rc.GetBuffer(submit, out pData), "Output");
                     float* o2 = (float*)pData;
                     if (n > 0)
                     {
@@ -598,10 +637,10 @@ namespace Xilonen
                         Active = true;
                         idleSince = Environment.TickCount;
                     }
-                    for (int i = n * outCh; i < avail * outCh; i++) o2[i] = 0;
-                    if (n < avail && started && !EndQueued()) { Underruns++; Buffering = true; }
+                    for (int i = n * outCh; i < submit * outCh; i++) o2[i] = 0;
+                    if (n < submit && started && !HasEndMarker()) { Underruns++; Buffering = true; }
                     else if (n > 0) Buffering = false;
-                    rc.ReleaseBuffer(avail, n == 0 ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
+                    rc.ReleaseBuffer(submit, n == 0 ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
                     if (!started && n > 0) { Check(client.Start(), "Start output"); started = true; }
                     UpdatePosition(pad + n, rate);
 
@@ -640,6 +679,11 @@ namespace Xilonen
             }
         }
 
+        bool HasEndMarker()
+        {
+            lock (ringLock) return markers.Count > 0 && markers[markers.Count - 1].End;
+        }
+
         /// Maps the frame being heard (read position minus what the device still holds) to track + time.
         void UpdatePosition(int queuedFrames, int rate)
         {
@@ -654,6 +698,7 @@ namespace Xilonen
                 if (idx > 0) markers.RemoveRange(0, idx); // older markers are history now
                 if (m.End)
                 {
+                    endedToken = m.Token;
                     ended = true;
                     heardMarker = m;
                     return;

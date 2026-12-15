@@ -457,6 +457,60 @@ namespace Xilonen
                 eng.SetLoop(false, -1, -1);
                 eng.Seek(1.6);
                 Check(WaitFor(() => eng.Position >= 1.6 && eng.Position < 1.9, 1000), "seek", eng.Position.ToString("0.00"));
+
+                // 1. pause / resume with fade-out & full buffer (0-amp WAV so Muted = false stays silent)
+                string sil = Path.Combine(dir, "silent.wav");
+                WriteWav(sil, 48000, 4.0, 440, 440, 0);
+                object tSil = "SIL";
+                eng.Muted = false;
+                eng.Volume = 0.5f;
+                eng.Open(OpenMta(sil, rate), tSil, 0);
+                Check(WaitFor(() => ReferenceEquals(eng.HeardToken, tSil) && eng.Position > 0.25, 3000), "silent track starts", eng.DebugState());
+                bool prOk = true;
+                for (int i = 0; i < 5; i++)
+                {
+                    eng.IsPaused = true;
+                    if (!WaitFor(() => !eng.Active, 1000)) { prOk = false; Info("pause wait failed at " + i + ": " + eng.DebugState()); break; }
+                    double p0 = eng.Position;
+                    eng.IsPaused = false;
+                    if (!WaitFor(() => eng.Active && eng.Position >= p0 + 0.15, 2000)) { prOk = false; Info("resume wait failed at " + i + " from " + p0.ToString("0.000") + ": " + eng.DebugState()); break; }
+                }
+                Check(prOk, "pause / resume cycles (unmuted fade)", eng.DebugState());
+
+                // 2. pause -> seek -> resume
+                eng.IsPaused = true;
+                WaitFor(() => !eng.Active, 1000);
+                eng.Seek(1.5);
+                Thread.Sleep(80);
+                eng.IsPaused = false;
+                Check(WaitFor(() => eng.Active && eng.Position >= 1.65, 2000), "pause -> seek -> resume", eng.DebugState());
+
+                // 3. pause -> open new track -> resume
+                eng.IsPaused = true;
+                WaitFor(() => !eng.Active, 1000);
+                eng.Muted = true;
+                object tNew = "NEW";
+                eng.Open(OpenMta(b, rate), tNew, 0);
+                Thread.Sleep(80);
+                eng.IsPaused = false;
+                Check(WaitFor(() => ReferenceEquals(eng.HeardToken, tNew) && eng.Position > 0.2, 2000), "pause -> open -> resume", eng.DebugState());
+
+                // 4. short track (< 1024 frames)
+                string tiny = Path.Combine(dir, "tiny.wav");
+                WriteWav(tiny, 48000, 0.015, 440, 440, 0);
+                object tShort = "SHORT";
+                eng.Open(OpenMta(tiny, rate), tShort, 0);
+                Check(WaitFor(() => eng.Ended && ReferenceEquals(eng.EndedToken, tShort), 3000), "short track (< 1024 frames) ends", eng.DebugState());
+
+                // 5. rapid seek stability
+                string three = Path.Combine(dir, "three.wav");
+                WriteWav(three, 48000, 3.0, 440, 440, 0);
+                object tRap = "RAPID";
+                eng.Open(OpenMta(three, rate), tRap, 0);
+                Check(WaitFor(() => ReferenceEquals(eng.HeardToken, tRap) && eng.Position > 0.15, 2000), "rapid seek setup", eng.DebugState());
+                for (int i = 0; i < 5; i++) { eng.Seek(0.4 + i * 0.25); Thread.Sleep(15); }
+                Check(WaitFor(() => !eng.Ended && eng.Position >= 1.55, 2000), "rapid seek advances past target", eng.DebugState());
+
                 Info("underruns: " + eng.Underruns);
             }
             finally { eng.Shutdown(); }
